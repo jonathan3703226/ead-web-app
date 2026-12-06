@@ -8,6 +8,12 @@ const CHAVE_RASCUNHO_CURSO = 'nankim_rascunho_cms_curso';
 const CHAVE_RASCUNHO_MODULO = 'nankim_rascunho_cms_modulo';
 const CHAVE_RASCUNHO_AULA = 'nankim_rascunho_cms_aula';
 
+// Aplica tema salvo imediatamente para evitar flash
+(function aplicarTemaInicialAdmin() {
+    const temaSalvo = localStorage.getItem('nankim_tema') || localStorage.getItem('theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', temaSalvo);
+})();
+
 // 1. Guarda de Rota: bloqueia acesso direto sem sessão de administrador
 (function protegerRotaAdmin() {
     let sessao = null;
@@ -185,7 +191,33 @@ function normalizarIdsComentarios() {
     } catch (_) {}
 }
 
+function configurarTemaAdmin() {
+    const btn = document.getElementById('btn-admin-tema');
+    const icon = document.getElementById('icon-admin-tema');
+    const label = document.getElementById('label-admin-tema');
+
+    const atualizarUI = (tema) => {
+        const isLight = tema === 'light';
+        if (icon) icon.className = isLight ? 'fa-solid fa-moon' : 'fa-solid fa-sun';
+        if (label) label.textContent = isLight ? 'Tema Escuro' : 'Tema Claro';
+    };
+
+    const temaAtual = document.documentElement.getAttribute('data-theme') || 'dark';
+    atualizarUI(temaAtual);
+
+    btn?.addEventListener('click', () => {
+        const atual = document.documentElement.getAttribute('data-theme') || 'dark';
+        const proximo = atual === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', proximo);
+        localStorage.setItem('nankim_tema', proximo);
+        localStorage.setItem('theme', proximo);
+        atualizarUI(proximo);
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    configurarTemaAdmin();
+
     try {
         const sessao = JSON.parse(sessionStorage.getItem('nankim_sessao'));
         const elName = document.getElementById('admin-logged-name');
@@ -310,7 +342,7 @@ function atualizarPainelCompleto() {
 // ==========================================================================
 // DISPARO DE NOTIFICAÇÕES INTEGRADO AO MENU-ALUNO.JS
 // ==========================================================================
-function registrarNotificacaoParaAluno({ email, nome, id, titulo, mensagem, link = '', aulaId = '', abaDestino = '', acaoTexto = '' }) {
+function registrarNotificacaoParaAluno({ email, nome, id, titulo, mensagem, link = '', aulaId = '', abaDestino = '', visibilidadeDestino = '', acaoTexto = '' }) {
     const db = JSON.parse(localStorage.getItem('nankim_db')) || [];
     const aluno = db.find((u) =>
         (email && String(u.email || '').toLowerCase() === String(email).toLowerCase()) ||
@@ -338,6 +370,7 @@ function registrarNotificacaoParaAluno({ email, nome, id, titulo, mensagem, link
         link,
         aulaId,
         abaDestino,
+        visibilidadeDestino,
         acaoTexto,
         data: new Date().toISOString(),
         lida: false
@@ -368,7 +401,7 @@ function renderizarKPIs() {
             lista.filter((c) => c.oficial && c.replyToId).map((c) => c.replyToId)
         );
         lista.forEach((c) => {
-            if (!c.oficial && !respostasIds.has(c.id)) {
+            if (!c.oficial && !c.lido && !respostasIds.has(c.id)) {
                 duvidasSemResposta++;
             }
         });
@@ -500,7 +533,6 @@ function alternarMatriculaAluno(email) {
     db[idx].modulo1_liberado = true;
 
     if (!liberado) {
-        // Ao revogar a compra: reseta certificado, progresso e mantém apenas aulas gratuitas do Módulo I (aula-1 a aula-4)
         db[idx].certificadoLiberado = false;
         localStorage.removeItem('nankim_certificado_liberado');
 
@@ -553,7 +585,6 @@ function alternarBloqueioAluno(email) {
     if (idx === -1) return;
 
     const bloqueado = !db[idx].acessoBloqueado;
-    // Mantém todos os dados da conta (email, senha, nome, etc.) intactos e altera apenas a flag acessoBloqueado
     db[idx] = {
         ...db[idx],
         acessoBloqueado: bloqueado
@@ -611,11 +642,9 @@ function excluirAlunoAdmin(email, nome) {
             const filtrado = db.filter((u) => String(u.email || '').toLowerCase().trim() !== emailNorm);
             localStorage.setItem('nankim_db', JSON.stringify(filtrado));
 
-            // Remove notificações e progresso isolado por e-mail
             localStorage.removeItem(`nankim_notificacoes_${emailNorm}`);
             localStorage.removeItem(`nankim_progresso_${emailNorm}`);
 
-            // Limpa chaves globais de progresso da sessão local
             localStorage.setItem('nankim_aulas_concluidas', JSON.stringify([]));
             localStorage.removeItem('nankim_ultima_aula');
             localStorage.removeItem('nankim_checklists_aulas');
@@ -661,9 +690,10 @@ function renderizarDuvidasAdmin() {
             const prefixoAutor = `@${item.autor} — `;
 
             const respostaObj = lista.find((r) => r.oficial && r.replyToId === perguntaId) || null;
+            const estaConcluida = Boolean(respostaObj || item.lido);
 
-            if (filtroStatus === 'aguardando' && respostaObj) return;
-            if (filtroStatus === 'respondidas' && !respostaObj) return;
+            if (filtroStatus === 'aguardando' && estaConcluida) return;
+            if (filtroStatus === 'respondidas' && !estaConcluida) return;
 
             const textoLimpoResposta = respostaObj
                 ? String(respostaObj.texto || '').replace(prefixoAutor, '')
@@ -737,6 +767,18 @@ function renderizarDuvidasAdmin() {
             `;
         }
 
+        const statusBadge = respostaObj
+            ? '<span class="status-pill resolvido">✓ Respondida</span>'
+            : pergunta.lido
+                ? '<span class="status-pill resolvido">✓ Lido (Sem resposta)</span>'
+                : '<span class="status-pill pendente">Aguardando resposta</span>';
+
+        const botaoMarcarLido = !respostaObj
+            ? `<button type="button" class="btn-mini" onclick="alternarLidoComentarioAdmin('${aulaId}', '${perguntaId}')">
+                    ${pergunta.lido ? 'Reabrir pendência' : 'Marcar como Lido'}
+               </button>`
+            : '';
+
         return `
             <article class="stack-item-card">
                 <div class="stack-item-topo">
@@ -745,12 +787,11 @@ function renderizarDuvidasAdmin() {
                         <span style="color:#9ca3af;font-size:0.75rem;margin-left:0.5rem;">• ${pergunta.data || 'Recente'}</span>
                     </div>
                     <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
-                        <span class="status-pill ${respostaObj ? 'resolvido' : 'pendente'}">
-                            ${respostaObj ? '✓ Respondida' : 'Aguardando resposta'}
-                        </span>
+                        ${statusBadge}
                         <span class="status-pill ${pergunta.privado ? 'pago' : 'gratis'}">
                             ${pergunta.privado ? '🔒 Privado (Instrutor)' : '🌐 Público'}
                         </span>
+                        ${botaoMarcarLido}
                         <button type="button" class="btn-mini perigo" onclick="excluirDuvidaCompletaAdmin('${aulaId}', '${perguntaId}')">
                             Excluir Dúvida
                         </button>
@@ -808,16 +849,18 @@ function responderDuvidaComoInstrutor(event, aulaId, perguntaId, nomeAluno, emai
 
     localStorage.setItem('nankim_comentarios', JSON.stringify(comentariosObj));
 
+    const visibilidadeParam = eraPrivada ? 'privado' : 'publico';
     const aulaInfo = CATALOGO_AULAS_ADMIN.find((a) => a.id === aulaId);
     registrarNotificacaoParaAluno({
         email: emailAluno,
         nome: nomeAluno,
         id: `notif-resp-${perguntaId}`,
-        titulo: 'Prof. Thiago respondeu sua dúvida',
+        titulo: eraPrivada ? 'Prof. Thiago respondeu sua dúvida privada' : 'Prof. Thiago respondeu sua dúvida',
         mensagem: `${aulaInfo ? aulaInfo.titulo : 'Na sala de aula'}: "${resposta}"`,
-        link: `sala-de-aula.html?aula=${aulaId}&aba=comentarios`,
+        link: `sala-de-aula.html?aula=${aulaId}&aba=comentarios&visibilidade=${visibilidadeParam}`,
         aulaId: aulaId,
         abaDestino: 'comentarios',
+        visibilidadeDestino: visibilidadeParam,
         acaoTexto: 'Abrir aula e ver resposta →'
     });
 
@@ -852,6 +895,7 @@ function salvarEdicaoResposta(event, aulaId, replyId, nomeAluno, emailAluno) {
     replyObj.data = 'Editado agora';
     localStorage.setItem('nankim_comentarios', JSON.stringify(comentariosObj));
 
+    const visibilidadeParam = replyObj.privado ? 'privado' : 'publico';
     const aulaInfo = CATALOGO_AULAS_ADMIN.find((a) => a.id === aulaId);
     registrarNotificacaoParaAluno({
         email: emailAluno,
@@ -859,9 +903,10 @@ function salvarEdicaoResposta(event, aulaId, replyId, nomeAluno, emailAluno) {
         id: `notif-edit-${replyId}-${Date.now()}`,
         titulo: 'Prof. Thiago atualizou a resposta',
         mensagem: `${aulaInfo ? aulaInfo.titulo : 'Na sala de aula'}: "${novoTexto}"`,
-        link: `sala-de-aula.html?aula=${aulaId}&aba=comentarios`,
+        link: `sala-de-aula.html?aula=${aulaId}&aba=comentarios&visibilidade=${visibilidadeParam}`,
         aulaId: aulaId,
         abaDestino: 'comentarios',
+        visibilidadeDestino: visibilidadeParam,
         acaoTexto: 'Ver resposta atualizada →'
     });
 
@@ -890,6 +935,27 @@ function excluirDuvidaCompletaAdmin(aulaId, perguntaId) {
         }
     });
 }
+
+function alternarLidoComentarioAdmin(aulaId, perguntaId) {
+    const comentariosObj = JSON.parse(localStorage.getItem('nankim_comentarios')) || {};
+    const lista = comentariosObj[aulaId];
+    if (!Array.isArray(lista)) return;
+
+    const item = lista.find((c) => c.id === perguntaId);
+    if (!item) return;
+
+    item.lido = !item.lido;
+    localStorage.setItem('nankim_comentarios', JSON.stringify(comentariosObj));
+
+    exibirToastAdmin(
+        item.lido
+            ? 'Comentário marcado como lido e removido das pendências.'
+            : 'Comentário reaberto como pendente.'
+    );
+    atualizarPainelCompleto();
+}
+
+window.alternarLidoComentarioAdmin = alternarLidoComentarioAdmin;
 
 // ==========================================================================
 // 4. REPORTES DE ERRO
@@ -1218,13 +1284,14 @@ function configurarEventosCMS() {
         validarCampoCurso('cms-curso-carga');
         salvarRascunhoCurso();
     });
+
     ['cms-curso-titulo', 'cms-curso-preco', 'cms-curso-descricao'].forEach((id) => {
         const el = document.getElementById(id);
-        el?.addEventListener('focus', () => validarCampoCurso(id));
         el?.addEventListener('input', () => {
             validarCampoCurso(id);
             salvarRascunhoCurso();
         });
+        el?.addEventListener('blur', () => validarCampoCurso(id));
     });
     document.getElementById('cms-curso-status')?.addEventListener('change', salvarRascunhoCurso);
 
@@ -1234,9 +1301,7 @@ function configurarEventosCMS() {
         validarCampoModulo('cms-mod-carga');
         salvarRascunhoModulo();
     });
-    const inputTituloMod = document.getElementById('cms-mod-titulo');
-    inputTituloMod?.addEventListener('focus', () => validarCampoModulo('cms-mod-titulo'));
-    inputTituloMod?.addEventListener('input', () => {
+    document.getElementById('cms-mod-titulo')?.addEventListener('input', () => {
         validarCampoModulo('cms-mod-titulo');
         salvarRascunhoModulo();
     });
@@ -1244,11 +1309,11 @@ function configurarEventosCMS() {
 
     ['cms-aula-titulo', 'cms-aula-youtube', 'cms-aula-resumo'].forEach((id) => {
         const el = document.getElementById(id);
-        el?.addEventListener('focus', () => validarCampoAula(id));
         el?.addEventListener('input', () => {
             validarCampoAula(id);
             salvarRascunhoAula();
         });
+        el?.addEventListener('blur', () => validarCampoAula(id));
     });
     document.getElementById('cms-aula-exercicio')?.addEventListener('input', salvarRascunhoAula);
 
@@ -1261,40 +1326,35 @@ function configurarEventosCMS() {
         if (!okTitulo || !okCarga || !okPreco || !okDesc) return;
 
         const cursos = obterCursosCMS();
-        const id = document.getElementById('cms-curso-id').value;
-        const capaEscolhida = document.getElementById('cms-curso-capa-nome').value.trim();
+        const idExistente = document.getElementById('cms-curso-id').value;
+        const titulo = document.getElementById('cms-curso-titulo').value.trim();
+        const cargaHoraria = document.getElementById('cms-curso-carga').value.trim();
+        const preco = document.getElementById('cms-curso-preco').value.trim();
+        const status = document.getElementById('cms-curso-status').value;
+        const capa = document.getElementById('cms-curso-capa-nome').value.trim() || 'capa-curso.jpg';
+        const descricao = document.getElementById('cms-curso-descricao').value.trim();
 
-        const dados = {
-            titulo: document.getElementById('cms-curso-titulo').value.trim(),
-            cargaHoraria: document.getElementById('cms-curso-carga').value.trim(),
-            preco: document.getElementById('cms-curso-preco').value.trim(),
-            status: document.getElementById('cms-curso-status').value,
-            capa: capaEscolhida || 'capa-curso-nankim.jpg',
-            descricao: document.getElementById('cms-curso-descricao').value.trim()
-        };
-
-        if (id) {
-            const idx = cursos.findIndex((c) => c.id === id);
-            if (idx !== -1) cursos[idx] = { ...cursos[idx], ...dados };
-            exibirToastAdmin(`Curso "${dados.titulo}" atualizado!`);
+        if (idExistente) {
+            const c = cursos.find((item) => item.id === idExistente);
+            if (c) Object.assign(c, { titulo, cargaHoraria, preco, status, capa, descricao });
+            exibirToastAdmin('Curso atualizado no simulador!');
         } else {
-            cursos.push({
-                id: `curso-${Date.now()}`,
-                ...dados,
-                modulos: []
-            });
-            exibirToastAdmin(`Curso "${dados.titulo}" criado com sucesso!`);
+            const novoId = `curso-${Date.now()}`;
+            cursos.push({ id: novoId, titulo, cargaHoraria, preco, status, capa, descricao, modulos: [] });
+            cursosExpandidosCMS.add(novoId);
+            sessionStorage.removeItem(CHAVE_RASCUNHO_CURSO);
+            exibirToastAdmin('Novo curso criado no simulador!');
         }
 
         salvarCursosCMS(cursos);
-        fecharModalCMS('modal-cms-curso', true);
+        fecharModalCMS('modal-cms-curso', false);
     });
 
     document.getElementById('form-cms-modulo')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        const okTit = validarCampoModulo('cms-mod-titulo');
+        const okTitulo = validarCampoModulo('cms-mod-titulo');
         const okCarga = validarCampoModulo('cms-mod-carga');
-        if (!okTit || !okCarga) return;
+        if (!okTitulo || !okCarga) return;
 
         const cursos = obterCursosCMS();
         const cursoId = document.getElementById('cms-mod-curso-id').value;
@@ -1302,35 +1362,33 @@ function configurarEventosCMS() {
         const curso = cursos.find((c) => c.id === cursoId);
         if (!curso) return;
 
-        const dados = {
-            titulo: document.getElementById('cms-mod-titulo').value.trim(),
-            acesso: document.getElementById('cms-mod-acesso').value,
-            carga: document.getElementById('cms-mod-carga').value.trim()
-        };
+        const titulo = document.getElementById('cms-mod-titulo').value.trim();
+        const acesso = document.getElementById('cms-mod-acesso').value;
+        const carga = document.getElementById('cms-mod-carga').value.trim();
 
         if (modId) {
-            const idx = curso.modulos.findIndex((m) => m.id === modId);
-            if (idx !== -1) curso.modulos[idx] = { ...curso.modulos[idx], ...dados };
-            exibirToastAdmin(`Módulo "${dados.titulo}" atualizado!`);
+            const m = curso.modulos.find((item) => item.id === modId);
+            if (m) Object.assign(m, { titulo, acesso, carga });
+            exibirToastAdmin('Módulo atualizado!');
         } else {
-            curso.modulos.push({
-                id: `mod-${Date.now()}`,
-                ...dados,
-                aulas: []
-            });
-            exibirToastAdmin(`Módulo "${dados.titulo}" adicionado!`);
+            const novoModId = `mod-${Date.now()}`;
+            curso.modulos.push({ id: novoModId, titulo, acesso, carga, aulas: [] });
+            cursosExpandidosCMS.add(cursoId);
+            modulosExpandidosCMS.add(novoModId);
+            sessionStorage.removeItem(CHAVE_RASCUNHO_MODULO);
+            exibirToastAdmin('Módulo adicionado ao curso!');
         }
 
         salvarCursosCMS(cursos);
-        fecharModalCMS('modal-cms-modulo', true);
+        fecharModalCMS('modal-cms-modulo', false);
     });
 
     document.getElementById('form-cms-aula')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        const okTit = validarCampoAula('cms-aula-titulo');
+        const okTitulo = validarCampoAula('cms-aula-titulo');
         const okYt = validarCampoAula('cms-aula-youtube');
-        const okRes = validarCampoAula('cms-aula-resumo');
-        if (!okTit || !okYt || !okRes) return;
+        const okResumo = validarCampoAula('cms-aula-resumo');
+        if (!okTitulo || !okYt || !okResumo) return;
 
         const cursos = obterCursosCMS();
         const cursoId = document.getElementById('cms-aula-curso-id').value;
@@ -1338,46 +1396,133 @@ function configurarEventosCMS() {
         const aulaId = document.getElementById('cms-aula-id').value;
 
         const curso = cursos.find((c) => c.id === cursoId);
-        const modulo = curso?.modulos.find((m) => m.id === modId);
-        if (!modulo) return;
+        const mod = curso?.modulos.find((m) => m.id === modId);
+        if (!mod) return;
 
-        const dados = {
+        const dadosAula = {
             titulo: document.getElementById('cms-aula-titulo').value.trim(),
             youtube: document.getElementById('cms-aula-youtube').value.trim(),
-            pdf: document.getElementById('cms-aula-pdf-nome').value.trim(),
+            pdf: document.getElementById('cms-aula-pdf-nome').value.trim() || 'material-apoio.pdf',
             resumo: document.getElementById('cms-aula-resumo').value.trim(),
             exercicio: document.getElementById('cms-aula-exercicio').value.trim(),
             checklist: [...checklistEmEdicao]
         };
 
         if (aulaId) {
-            const idx = modulo.aulas.findIndex((a) => a.id === aulaId);
-            if (idx !== -1) modulo.aulas[idx] = { ...modulo.aulas[idx], ...dados };
-            exibirToastAdmin(`Aula "${dados.titulo}" atualizada!`);
+            const a = mod.aulas.find((item) => item.id === aulaId);
+            if (a) Object.assign(a, dadosAula);
+            exibirToastAdmin('Aula atualizada!');
         } else {
-            modulo.aulas.push({
-                id: `aula-sim-${Date.now()}`,
-                ...dados
-            });
-            exibirToastAdmin(`Aula "${dados.titulo}" adicionada ao módulo!`);
+            mod.aulas.push({ id: `aula-${Date.now()}`, ...dadosAula });
+            cursosExpandidosCMS.add(cursoId);
+            modulosExpandidosCMS.add(modId);
+            sessionStorage.removeItem(CHAVE_RASCUNHO_AULA);
+            exibirToastAdmin('Nova aula adicionada ao módulo!');
         }
 
         salvarCursosCMS(cursos);
-        fecharModalCMS('modal-cms-aula', true);
+        fecharModalCMS('modal-cms-aula', false);
     });
+}
+
+function renderizarCursosCMS() {
+    const container = document.getElementById('lista-cms-cursos');
+    if (!container) return;
+
+    const cursos = obterCursosCMS();
+    container.innerHTML = cursos.map((curso) => {
+        const totalAulas = curso.modulos.reduce((acc, m) => acc + m.aulas.length, 0);
+        const isDisponivel = curso.status === 'disponivel';
+        const cursoAberto = cursosExpandidosCMS.has(curso.id);
+
+        const modulosHtml = curso.modulos.length === 0
+            ? '<p class="empty-state-admin" style="padding:0.85rem;">Nenhum módulo criado ainda neste curso. Clique em "+ Módulo".</p>'
+            : curso.modulos.map((mod) => {
+                const modAberto = modulosExpandidosCMS.has(mod.id);
+                const aulasHtml = mod.aulas.length === 0
+                    ? '<p style="font-size:0.76rem;color:#6b7280;margin:0;">Nenhuma aula neste módulo.</p>'
+                    : mod.aulas.map((aula) => `
+                        <div class="cms-aula-row">
+                            <div class="cms-aula-info">
+                                <strong style="font-size:0.82rem;color:#f3f4f6;">${aula.titulo}</strong>
+                                <div class="cms-aula-tags">
+                                    <span><i class="fa-brands fa-youtube" style="color:#ef4444;"></i> ${aula.youtube}</span>
+                                    <span><i class="fa-solid fa-file-pdf" style="color:#f39c12;"></i> ${aula.pdf}</span>
+                                    <span><i class="fa-solid fa-list-check"></i> ${aula.checklist?.length || 0} etapa(s)</span>
+                                </div>
+                            </div>
+                            <div style="display:flex;gap:0.35rem;">
+                                <button type="button" class="btn-mini" onclick="abrirFormularioAula('${curso.id}', '${mod.id}', '${aula.id}')">Editar</button>
+                                <button type="button" class="btn-mini perigo" onclick="excluirAulaCMS('${curso.id}', '${mod.id}', '${aula.id}')">Excluir</button>
+                            </div>
+                        </div>
+                    `).join('');
+
+                return `
+                    <div class="cms-modulo-box">
+                        <div class="cms-modulo-topo">
+                            <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;cursor:pointer;" onclick="toggleRecolherModuloCMS('${mod.id}')">
+                                <i class="fa-solid fa-chevron-${modAberto ? 'down' : 'right'}" style="color:#f39c12;font-size:0.78rem;width:12px;"></i>
+                                <strong style="font-size:0.86rem;color:#fff;">${mod.titulo}</strong>
+                                <span class="status-pill ${mod.acesso === 'gratis' ? 'resolvido' : 'pago'}">
+                                    ${mod.acesso === 'gratis' ? 'Grátis' : 'Curso Completo'}
+                                </span>
+                                <small style="color:#9ca3af;">(${mod.aulas.length} aula(s) • ${mod.carga || '4 horas'})</small>
+                            </div>
+                            <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                                <button type="button" class="btn-mini destaque" onclick="abrirFormularioAula('${curso.id}', '${mod.id}')">+ Aula</button>
+                                <button type="button" class="btn-mini" onclick="abrirFormularioModulo('${curso.id}', '${mod.id}')">Editar</button>
+                                <button type="button" class="btn-mini perigo" onclick="excluirModuloCMS('${curso.id}', '${mod.id}')">Excluir</button>
+                            </div>
+                        </div>
+                        ${modAberto ? aulasHtml : ''}
+                    </div>
+                `;
+            }).join('');
+
+        return `
+            <article class="cms-curso-card">
+                <div class="cms-curso-header">
+                    <div style="cursor:pointer;flex:1;min-width:240px;" onclick="toggleRecolherCursoCMS('${curso.id}')">
+                        <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+                            <i class="fa-solid fa-chevron-${cursoAberto ? 'down' : 'right'}" style="color:#f39c12;font-size:0.88rem;width:14px;"></i>
+                            <h3 style="margin:0;font-size:1.05rem;color:#fff;">${curso.titulo}</h3>
+                            <span class="status-pill ${isDisponivel ? 'resolvido' : 'gratis'}">
+                                ${isDisponivel ? 'Disponível Agora' : 'Em Breve'}
+                            </span>
+                        </div>
+                        <p style="margin:0.4rem 0 0 1.5rem;font-size:0.8rem;color:#cbd5e1;max-width:740px;">${curso.descricao}</p>
+                        <div class="cms-curso-meta" style="margin-left:1.5rem;">
+                            <span><i class="fa-regular fa-clock"></i> ${curso.cargaHoraria}</span>
+                            <span><i class="fa-solid fa-tag"></i> ${curso.preco}</span>
+                            <span><i class="fa-solid fa-layer-group"></i> ${curso.modulos.length} módulo(s) • ${totalAulas} aula(s)</span>
+                            <span><i class="fa-regular fa-image"></i> ${curso.capa}</span>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                        <button type="button" class="btn-mini destaque" onclick="abrirFormularioModulo('${curso.id}')">+ Módulo</button>
+                        <button type="button" class="btn-mini" onclick="abrirFormularioCurso('${curso.id}')">Editar Curso</button>
+                        <button type="button" class="btn-mini perigo" onclick="excluirCursoCMS('${curso.id}')">Excluir</button>
+                    </div>
+                </div>
+                ${cursoAberto ? `<div class="cms-curso-body">${modulosHtml}</div>` : ''}
+            </article>
+        `;
+    }).join('');
 }
 
 function abrirFormularioCurso(cursoId = '') {
     const form = document.getElementById('form-cms-curso');
+    form?.reset();
     limparValidacaoFormCMS(form);
+    document.getElementById('cms-curso-id').value = cursoId;
     const badgeRascunho = document.getElementById('badge-rascunho-curso');
     badgeRascunho?.classList.add('hidden');
 
-    const curso = cursoId ? obterCursosCMS().find((c) => c.id === cursoId) : null;
-    document.getElementById('titulo-modal-curso').textContent = curso ? 'Editar Curso' : 'Criar Novo Curso';
-    document.getElementById('cms-curso-id').value = curso ? curso.id : '';
-
-    if (curso) {
+    if (cursoId) {
+        const curso = obterCursosCMS().find((c) => c.id === cursoId);
+        if (!curso) return;
+        document.getElementById('titulo-modal-curso').textContent = 'Editar Curso';
         document.getElementById('cms-curso-titulo').value = curso.titulo;
         document.getElementById('cms-curso-carga').value = curso.cargaHoraria;
         document.getElementById('cms-curso-preco').value = curso.preco;
@@ -1386,78 +1531,133 @@ function abrirFormularioCurso(cursoId = '') {
         document.getElementById('label-cms-curso-capa').textContent = curso.capa || 'Selecionar imagem de capa...';
         document.getElementById('cms-curso-descricao').value = curso.descricao;
     } else {
-        let rascunho = null;
+        document.getElementById('titulo-modal-curso').textContent = 'Criar Novo Curso';
+        document.getElementById('cms-curso-capa-nome').value = '';
+        document.getElementById('label-cms-curso-capa').textContent = 'Selecionar imagem de capa...';
+
         try {
-            rascunho = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_CURSO));
+            const rascunho = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_CURSO));
+            if (rascunho && (rascunho.titulo || rascunho.carga || rascunho.preco || rascunho.descricao)) {
+                document.getElementById('cms-curso-titulo').value = rascunho.titulo || '';
+                document.getElementById('cms-curso-carga').value = rascunho.carga || '';
+                document.getElementById('cms-curso-preco').value = rascunho.preco || '';
+                document.getElementById('cms-curso-status').value = rascunho.status || 'disponivel';
+                document.getElementById('cms-curso-capa-nome').value = rascunho.capaNome || '';
+                document.getElementById('label-cms-curso-capa').textContent = rascunho.capaNome || 'Selecionar imagem de capa...';
+                document.getElementById('cms-curso-descricao').value = rascunho.descricao || '';
+                badgeRascunho?.classList.remove('hidden');
+            }
         } catch (_) {}
-
-        const temDados = rascunho && (rascunho.titulo || rascunho.carga || rascunho.preco || rascunho.descricao);
-        document.getElementById('cms-curso-titulo').value = temDados ? rascunho.titulo : '';
-        document.getElementById('cms-curso-carga').value = temDados ? rascunho.carga : '';
-        document.getElementById('cms-curso-preco').value = temDados ? rascunho.preco : '';
-        document.getElementById('cms-curso-status').value = temDados ? rascunho.status : 'disponivel';
-        document.getElementById('cms-curso-capa-nome').value = temDados ? rascunho.capaNome : '';
-        document.getElementById('label-cms-curso-capa').textContent = (temDados && rascunho.capaNome) ? rascunho.capaNome : 'Selecionar imagem de capa...';
-        document.getElementById('cms-curso-descricao').value = temDados ? rascunho.descricao : '';
-
-        if (temDados) badgeRascunho?.classList.remove('hidden');
     }
 
     abrirModalCMS('modal-cms-curso');
 }
 
-function excluirCursoCMS(cursoId) {
-    const curso = obterCursosCMS().find((c) => c.id === cursoId);
-    solicitarConfirmacaoAdmin({
-        titulo: 'Excluir curso do simulador?',
-        mensagem: `Deseja remover "${curso?.titulo || 'este curso'}" e todos os seus módulos e aulas?`,
-        textoBotao: 'Excluir Curso',
-        onConfirm: () => {
-            const filtrados = obterCursosCMS().filter((c) => c.id !== cursoId);
-            salvarCursosCMS(filtrados);
-            exibirToastAdmin('Curso removido do simulador.');
-        }
-    });
-}
-
 function abrirFormularioModulo(cursoId, modId = '') {
     const form = document.getElementById('form-cms-modulo');
+    form?.reset();
     limparValidacaoFormCMS(form);
+    document.getElementById('cms-mod-curso-id').value = cursoId;
+    document.getElementById('cms-mod-id').value = modId;
     const badgeRascunho = document.getElementById('badge-rascunho-modulo');
     badgeRascunho?.classList.add('hidden');
 
-    const curso = obterCursosCMS().find((c) => c.id === cursoId);
-    const mod = modId ? curso?.modulos.find((m) => m.id === modId) : null;
-    document.getElementById('titulo-modal-modulo').textContent = mod ? 'Editar Módulo' : 'Adicionar Módulo';
-    document.getElementById('cms-mod-curso-id').value = cursoId;
-    document.getElementById('cms-mod-id').value = mod ? mod.id : '';
-
-    if (mod) {
+    if (modId) {
+        const curso = obterCursosCMS().find((c) => c.id === cursoId);
+        const mod = curso?.modulos.find((m) => m.id === modId);
+        if (!mod) return;
+        document.getElementById('titulo-modal-modulo').textContent = 'Editar Módulo';
         document.getElementById('cms-mod-titulo').value = mod.titulo;
         document.getElementById('cms-mod-acesso').value = mod.acesso;
-        document.getElementById('cms-mod-carga').value = mod.carga;
+        document.getElementById('cms-mod-carga').value = mod.carga || '4 horas';
     } else {
-        let rascunho = null;
+        document.getElementById('titulo-modal-modulo').textContent = 'Adicionar Novo Módulo';
         try {
-            rascunho = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_MODULO));
+            const rascunho = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_MODULO));
+            if (rascunho && rascunho.cursoId === cursoId && (rascunho.titulo || rascunho.carga)) {
+                document.getElementById('cms-mod-titulo').value = rascunho.titulo || '';
+                document.getElementById('cms-mod-acesso').value = rascunho.acesso || 'completo';
+                document.getElementById('cms-mod-carga').value = rascunho.carga || '';
+                badgeRascunho?.classList.remove('hidden');
+            }
         } catch (_) {}
-
-        const temDados = rascunho && rascunho.cursoId === cursoId && (rascunho.titulo || rascunho.carga);
-        document.getElementById('cms-mod-titulo').value = temDados ? rascunho.titulo : '';
-        document.getElementById('cms-mod-acesso').value = temDados ? rascunho.acesso : 'completo';
-        document.getElementById('cms-mod-carga').value = temDados ? rascunho.carga : '';
-
-        if (temDados) badgeRascunho?.classList.remove('hidden');
     }
 
     abrirModalCMS('modal-cms-modulo');
 }
 
+function abrirFormularioAula(cursoId, modId, aulaId = '') {
+    const form = document.getElementById('form-cms-aula');
+    form?.reset();
+    limparValidacaoFormCMS(form);
+    document.getElementById('cms-aula-curso-id').value = cursoId;
+    document.getElementById('cms-aula-mod-id').value = modId;
+    document.getElementById('cms-aula-id').value = aulaId;
+    const badgeRascunho = document.getElementById('badge-rascunho-aula');
+    badgeRascunho?.classList.add('hidden');
+
+    if (aulaId) {
+        const curso = obterCursosCMS().find((c) => c.id === cursoId);
+        const mod = curso?.modulos.find((m) => m.id === modId);
+        const aula = mod?.aulas.find((a) => a.id === aulaId);
+        if (!aula) return;
+
+        document.getElementById('titulo-modal-aula').textContent = 'Editar Aula';
+        document.getElementById('cms-aula-titulo').value = aula.titulo;
+        document.getElementById('cms-aula-youtube').value = aula.youtube;
+        document.getElementById('cms-aula-pdf-nome').value = aula.pdf || '';
+        document.getElementById('label-cms-aula-pdf').textContent = aula.pdf || 'Anexar apostila ou ficha...';
+        document.getElementById('cms-aula-resumo').value = aula.resumo;
+        document.getElementById('cms-aula-exercicio').value = aula.exercicio || '';
+        checklistEmEdicao = Array.isArray(aula.checklist) ? [...aula.checklist] : [];
+    } else {
+        document.getElementById('titulo-modal-aula').textContent = 'Adicionar Nova Aula';
+        document.getElementById('cms-aula-pdf-nome').value = '';
+        document.getElementById('label-cms-aula-pdf').textContent = 'Anexar apostila ou ficha...';
+        checklistEmEdicao = [];
+
+        try {
+            const rascunho = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_AULA));
+            if (
+                rascunho &&
+                rascunho.cursoId === cursoId &&
+                rascunho.modId === modId &&
+                (rascunho.titulo || rascunho.youtube || rascunho.resumo || rascunho.exercicio || (rascunho.checklist && rascunho.checklist.length))
+            ) {
+                document.getElementById('cms-aula-titulo').value = rascunho.titulo || '';
+                document.getElementById('cms-aula-youtube').value = rascunho.youtube || '';
+                document.getElementById('cms-aula-pdf-nome').value = rascunho.pdfNome || '';
+                document.getElementById('label-cms-aula-pdf').textContent = rascunho.pdfNome || 'Anexar apostila ou ficha...';
+                document.getElementById('cms-aula-resumo').value = rascunho.resumo || '';
+                document.getElementById('cms-aula-exercicio').value = rascunho.exercicio || '';
+                checklistEmEdicao = Array.isArray(rascunho.checklist) ? [...rascunho.checklist] : [];
+                badgeRascunho?.classList.remove('hidden');
+            }
+        } catch (_) {}
+    }
+
+    renderizarChecklistPreviewModal();
+    abrirModalCMS('modal-cms-aula');
+}
+
+function excluirCursoCMS(cursoId) {
+    solicitarConfirmacaoAdmin({
+        titulo: 'Excluir curso do simulador?',
+        mensagem: 'Todos os módulos e aulas vinculados a este curso serão removidos da simulação.',
+        textoBotao: 'Excluir Curso',
+        onConfirm: () => {
+            const cursos = obterCursosCMS().filter((c) => c.id !== cursoId);
+            salvarCursosCMS(cursos);
+            exibirToastAdmin('Curso removido do simulador.');
+        }
+    });
+}
+
 function excluirModuloCMS(cursoId, modId) {
     solicitarConfirmacaoAdmin({
-        titulo: 'Remover módulo?',
-        mensagem: 'Este módulo e todas as aulas vinculadas a ele serão removidos.',
-        textoBotao: 'Remover Módulo',
+        titulo: 'Excluir módulo?',
+        mensagem: 'Todas as aulas cadastradas dentro deste módulo serão removidas.',
+        textoBotao: 'Excluir Módulo',
         onConfirm: () => {
             const cursos = obterCursosCMS();
             const curso = cursos.find((c) => c.id === cursoId);
@@ -1469,61 +1669,10 @@ function excluirModuloCMS(cursoId, modId) {
     });
 }
 
-function abrirFormularioAula(cursoId, modId, aulaId = '') {
-    const form = document.getElementById('form-cms-aula');
-    limparValidacaoFormCMS(form);
-    const badgeRascunho = document.getElementById('badge-rascunho-aula');
-    badgeRascunho?.classList.add('hidden');
-
-    const curso = obterCursosCMS().find((c) => c.id === cursoId);
-    const mod = curso?.modulos.find((m) => m.id === modId);
-    const aula = aulaId ? mod?.aulas.find((a) => a.id === aulaId) : null;
-
-    document.getElementById('titulo-modal-aula').textContent = aula ? 'Editar Aula' : 'Adicionar Nova Aula';
-    document.getElementById('cms-aula-curso-id').value = cursoId;
-    document.getElementById('cms-aula-mod-id').value = modId;
-    document.getElementById('cms-aula-id').value = aula ? aula.id : '';
-    document.getElementById('cms-checklist-novo-item').value = '';
-
-    if (aula) {
-        document.getElementById('cms-aula-titulo').value = aula.titulo;
-        document.getElementById('cms-aula-youtube').value = aula.youtube;
-        document.getElementById('cms-aula-pdf-nome').value = aula.pdf || '';
-        document.getElementById('label-cms-aula-pdf').textContent = aula.pdf || 'Anexar apostila ou ficha...';
-        document.getElementById('cms-aula-resumo').value = aula.resumo;
-        document.getElementById('cms-aula-exercicio').value = aula.exercicio || '';
-        checklistEmEdicao = Array.isArray(aula.checklist) ? [...aula.checklist] : [];
-    } else {
-        let rascunho = null;
-        try {
-            rascunho = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_AULA));
-        } catch (_) {}
-
-        const temDados =
-            rascunho &&
-            rascunho.cursoId === cursoId &&
-            rascunho.modId === modId &&
-            (rascunho.titulo || rascunho.youtube || rascunho.resumo || rascunho.exercicio || (rascunho.checklist && rascunho.checklist.length));
-
-        document.getElementById('cms-aula-titulo').value = temDados ? rascunho.titulo : '';
-        document.getElementById('cms-aula-youtube').value = temDados ? rascunho.youtube : '';
-        document.getElementById('cms-aula-pdf-nome').value = temDados ? rascunho.pdfNome : '';
-        document.getElementById('label-cms-aula-pdf').textContent = (temDados && rascunho.pdfNome) ? rascunho.pdfNome : 'Anexar apostila ou ficha...';
-        document.getElementById('cms-aula-resumo').value = temDados ? rascunho.resumo : '';
-        document.getElementById('cms-aula-exercicio').value = temDados ? rascunho.exercicio : '';
-        checklistEmEdicao = temDados && Array.isArray(rascunho.checklist) ? [...rascunho.checklist] : [];
-
-        if (temDados) badgeRascunho?.classList.remove('hidden');
-    }
-
-    renderizarChecklistPreviewModal();
-    abrirModalCMS('modal-cms-aula');
-}
-
 function excluirAulaCMS(cursoId, modId, aulaId) {
     solicitarConfirmacaoAdmin({
-        titulo: 'Excluir aula?',
-        mensagem: 'Tem certeza que deseja remover esta aula do módulo?',
+        titulo: 'Excluir aula do módulo?',
+        mensagem: 'Esta aula e seu checklist prático serão excluídos.',
         textoBotao: 'Excluir Aula',
         onConfirm: () => {
             const cursos = obterCursosCMS();
@@ -1537,119 +1686,12 @@ function excluirAulaCMS(cursoId, modId, aulaId) {
     });
 }
 
-function renderizarCursosCMS() {
-    const container = document.getElementById('lista-cms-cursos');
-    if (!container) return;
-
-    const cursos = obterCursosCMS();
-    if (cursos.length === 0) {
-        container.innerHTML = '<p class="empty-state-admin">Nenhum curso cadastrado. Clique em "Criar Novo Curso" abaixo.</p>';
-        return;
-    }
-
-    container.innerHTML = cursos.map((curso) => {
-        const disponivel = curso.status === 'disponivel';
-        const totalAulas = curso.modulos.reduce((acc, m) => acc + (m.aulas?.length || 0), 0);
-        const cursoMinimizado = !cursosExpandidosCMS.has(curso.id);
-
-        const modulosHtml = curso.modulos.length === 0
-            ? '<p class="empty-state-admin" style="padding:0.75rem;">Nenhum módulo neste curso ainda. Clique em "+ Módulo".</p>'
-            : curso.modulos.map((mod) => {
-                const ehGratis = mod.acesso === 'gratis';
-                const modMinimizado = !modulosExpandidosCMS.has(mod.id);
-                const qtdAulasMod = (mod.aulas || []).length;
-
-                const aulasHtml = qtdAulasMod === 0
-                    ? '<small style="color:#6b7280;font-size:0.76rem;">Nenhuma aula cadastrada neste módulo.</small>'
-                    : mod.aulas.map((aula) => {
-                        const qtdChecklist = Array.isArray(aula.checklist) ? aula.checklist.length : 0;
-                        return `
-                            <div class="cms-aula-row">
-                                <div class="cms-aula-info">
-                                    <strong style="color:#f3f4f6;font-size:0.83rem;">${aula.titulo}</strong>
-                                    <div class="cms-aula-tags">
-                                        <span><i class="fa-brands fa-youtube" style="color:#ef4444;"></i> ${aula.youtube || 'Sem vídeo'}</span>
-                                        ${aula.pdf ? `<span><i class="fa-solid fa-file-pdf" style="color:#f39c12;"></i> ${aula.pdf}</span>` : ''}
-                                        ${(aula.exercicio || qtdChecklist > 0) ? `<span><i class="fa-solid fa-list-check"></i> Exercício (${qtdChecklist} ${qtdChecklist === 1 ? 'etapa' : 'etapas'})</span>` : ''}
-                                    </div>
-                                </div>
-                                <div style="display:flex;gap:0.4rem;">
-                                    <button type="button" class="btn-mini" onclick="abrirFormularioAula('${curso.id}', '${mod.id}', '${aula.id}')">Editar</button>
-                                    <button type="button" class="btn-mini perigo" onclick="excluirAulaCMS('${curso.id}', '${mod.id}', '${aula.id}')">Excluir</button>
-                                </div>
-                            </div>
-                        `;
-                    }).join('');
-
-                return `
-                    <div class="cms-modulo-box">
-                        <div class="cms-modulo-topo">
-                            <div style="display:flex;align-items:flex-start;gap:0.55rem;">
-                                <button type="button" class="btn-mini" onclick="toggleRecolherModuloCMS('${mod.id}')" title="${modMinimizado ? 'Expandir módulo' : 'Minimizar módulo'}">
-                                    <i class="fa-solid fa-chevron-${modMinimizado ? 'right' : 'down'}"></i>
-                                </button>
-                                <div>
-                                    <strong style="color:#fff;font-size:0.88rem;">${mod.titulo}</strong>
-                                    <span class="status-pill ${ehGratis ? 'resolvido' : 'pago'}" style="margin-left:0.5rem;">
-                                        ${ehGratis ? 'Grátis' : 'Completo'}
-                                    </span>
-                                    <small style="display:block;color:#9ca3af;font-size:0.74rem;margin-top:0.2rem;">
-                                        ${mod.carga || ''} · ${qtdAulasMod} ${qtdAulasMod === 1 ? 'aula' : 'aulas'}
-                                    </small>
-                                </div>
-                            </div>
-                            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
-                                <button type="button" class="btn-mini destaque" onclick="abrirFormularioAula('${curso.id}', '${mod.id}')">+ Aula</button>
-                                <button type="button" class="btn-mini" onclick="abrirFormularioModulo('${curso.id}', '${mod.id}')">Editar</button>
-                                <button type="button" class="btn-mini perigo" onclick="excluirModuloCMS('${curso.id}', '${mod.id}')">Excluir</button>
-                            </div>
-                        </div>
-                        ${modMinimizado ? '' : `
-                            <div style="display:flex;flex-direction:column;gap:0.45rem;">
-                                ${aulasHtml}
-                            </div>
-                        `}
-                    </div>
-                `;
-            }).join('');
-
-        return `
-            <article class="cms-curso-card">
-                <div class="cms-curso-header">
-                    <div style="max-width:720px;display:flex;align-items:flex-start;gap:0.65rem;">
-                        <button type="button" class="btn-mini" onclick="toggleRecolherCursoCMS('${curso.id}')" title="${cursoMinimizado ? 'Expandir curso' : 'Minimizar curso'}">
-                            <i class="fa-solid fa-chevron-${cursoMinimizado ? 'right' : 'down'}"></i>
-                        </button>
-                        <div>
-                            <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;">
-                                <h3 style="color:#fff;font-size:1.05rem;font-weight:800;margin:0;">${curso.titulo}</h3>
-                                <span class="status-pill ${disponivel ? 'resolvido' : 'gratis'}">
-                                    ${disponivel ? '● Disponível' : '🔒 Em Breve'}
-                                </span>
-                            </div>
-                            ${cursoMinimizado ? '' : `<p style="color:#cbd5e1;font-size:0.82rem;margin:0.4rem 0 0;line-height:1.45;">${curso.descricao}</p>`}
-                            <div class="cms-curso-meta">
-                                <span><i class="fa-regular fa-clock"></i> ${curso.cargaHoraria}</span>
-                                <span><i class="fa-solid fa-tag"></i> ${curso.preco}</span>
-                                <span><i class="fa-solid fa-layer-group"></i> ${curso.modulos.length} módulos · ${totalAulas} aulas</span>
-                                <span><i class="fa-regular fa-image"></i> ${curso.capa}</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
-                        <button type="button" class="btn-mini destaque" onclick="abrirFormularioModulo('${curso.id}')">+ Módulo</button>
-                        <button type="button" class="btn-mini" onclick="abrirFormularioCurso('${curso.id}')">Editar Curso</button>
-                        <button type="button" class="btn-mini perigo" onclick="excluirCursoCMS('${curso.id}')">Excluir</button>
-                    </div>
-                </div>
-
-                ${cursoMinimizado ? '' : `
-                    <div class="cms-curso-body">
-                        ${modulosHtml}
-                    </div>
-                `}
-            </article>
-        `;
-    }).join('');
-}
+window.toggleRecolherCursoCMS = toggleRecolherCursoCMS;
+window.toggleRecolherModuloCMS = toggleRecolherModuloCMS;
+window.abrirFormularioCurso = abrirFormularioCurso;
+window.abrirFormularioModulo = abrirFormularioModulo;
+window.abrirFormularioAula = abrirFormularioAula;
+window.excluirCursoCMS = excluirCursoCMS;
+window.excluirModuloCMS = excluirModuloCMS;
+window.excluirAulaCMS = excluirAulaCMS;
+window.removerEtapaChecklistModal = removerEtapaChecklistModal;

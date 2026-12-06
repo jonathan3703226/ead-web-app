@@ -254,7 +254,7 @@ function renderizarItensNotificacao(lista) {
     return naoLidas.map((item) => {
         const tempo = formatarTempoNotificacao(item.data);
         const destinoUrl = item.aulaId
-            ? `sala-de-aula.html?aula=${encodeURIComponent(item.aulaId)}${item.abaDestino ? `&aba=${encodeURIComponent(item.abaDestino)}` : ''}`
+            ? `sala-de-aula.html?aula=${encodeURIComponent(item.aulaId)}${item.abaDestino ? `&aba=${encodeURIComponent(item.abaDestino)}` : ''}${item.visibilidadeDestino ? `&visibilidade=${encodeURIComponent(item.visibilidadeDestino)}` : ''}`
             : (item.link || '#');
 
         return `
@@ -262,7 +262,8 @@ function renderizarItensNotificacao(lista) {
                class="item-notificacao nao-lida"
                data-notif-id="${item.id}"
                data-aula-id="${item.aulaId || ''}"
-               data-aba-destino="${item.abaDestino || ''}">
+               data-aba-destino="${item.abaDestino || ''}"
+               data-visibilidade-destino="${item.visibilidadeDestino || ''}">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                     <strong>${item.titulo}</strong>
                     ${tempo ? `<small style="font-size:0.68rem;color:var(--texto-suave);flex-shrink:0;">${tempo}</small>` : ''}
@@ -295,7 +296,7 @@ function atualizarPainelNotificacoesUI(usuarioAtual) {
 }
 
 window.NankimNotificacoes = {
-    adicionar({ id, titulo, mensagem, link = '', aulaId = '', abaDestino = '', acaoTexto = '' }) {
+    adicionar({ id, titulo, mensagem, link = '', aulaId = '', abaDestino = '', visibilidadeDestino = '', acaoTexto = '' }) {
         const usuario = obterUsuarioLogadoAtual();
         if (!usuario) return;
 
@@ -316,6 +317,7 @@ window.NankimNotificacoes = {
             link,
             aulaId,
             abaDestino,
+            visibilidadeDestino,
             acaoTexto,
             data: new Date().toISOString(),
             lida: false
@@ -364,6 +366,7 @@ function configurarEventosMenuLogado(usuarioAtual) {
             const notifId = itemEl.dataset.notifId;
             const aulaId = itemEl.dataset.aulaId;
             const abaDestino = itemEl.dataset.abaDestino;
+            const visibilidadeDestino = itemEl.dataset.visibilidadeDestino;
             const href = itemEl.getAttribute('href');
 
             const lista = JSON.parse(localStorage.getItem(chaveNotif)) || [];
@@ -376,6 +379,9 @@ function configurarEventosMenuLogado(usuarioAtual) {
                 carregarAula(aulaId);
                 if (abaDestino && typeof mudarAba === 'function') {
                     mudarAba(abaDestino);
+                    if (visibilidadeDestino && typeof selecionarVisibilidadeComentario === 'function') {
+                        selecionarVisibilidadeComentario(visibilidadeDestino);
+                    }
                     setTimeout(() => {
                         document.getElementById(`conteudo-${abaDestino}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }, 100);

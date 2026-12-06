@@ -4,7 +4,7 @@
    - Grade oficial completa: 3 Módulos · 12 Aulas alinhadas a cursos.html
    - Navegação Anterior/Próxima, Conclusão definitiva em 100%, Checklist interativo
    - Dúvidas & Comentários persistentes (Público/Privado, edição e exclusão pelo aluno)
-   - Deep-link via notificações (?aula=aula-x&aba=comentarios)
+   - Deep-link via notificações (?aula=aula-x&aba=comentarios&visibilidade=privado)
    ========================================================================== */
 
 const sessaoAtiva = sessionStorage.getItem('nankim_sessao');
@@ -366,7 +366,6 @@ function verificarMatriculaUsuario() {
     }
 }
 
-
 function lerComentariosStorage() {
     try {
         const raw = localStorage.getItem('nankim_comentarios');
@@ -383,7 +382,6 @@ function salvarComentariosStorage(obj) {
 }
 
 function cursoEstaConcluido() {
-    // Se a compra foi revogada (não matriculado), o curso completo não está concluído
     if (!usuarioMatriculado) return false;
 
     const totalAulas = contarTotalAulas();
@@ -402,22 +400,14 @@ function cursoEstaConcluido() {
     return false;
 }
 
-function lerComentariosStorage() {
+function obterEmailUsuarioLogado() {
     try {
-        const raw = localStorage.getItem('nankim_comentarios');
-        const parsed = raw ? JSON.parse(raw) : {};
-        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        const s = JSON.parse(sessionStorage.getItem('nankim_sessao'));
+        return String(s?.email || '').toLowerCase().trim();
     } catch (_) {
-        return {};
+        return '';
     }
 }
-
-function salvarComentariosStorage(obj) {
-    comentariosPorAula = obj;
-    localStorage.setItem('nankim_comentarios', JSON.stringify(obj));
-}
-
-
 
 function obterChaveProgressoUsuario() {
     const email = obterEmailUsuarioLogado();
@@ -440,7 +430,6 @@ function carregarEstado() {
         aulasConcluidas = new Set();
     }
 
-    // Se a compra foi revogada, remove conclusões dos módulos pagos e limpa o certificado
     if (!usuarioMatriculado) {
         const aulasGratuitas = new Set(['aula-1', 'aula-2', 'aula-3', 'aula-4']);
         aulasConcluidas = new Set(Array.from(aulasConcluidas).filter(id => aulasGratuitas.has(id)));
@@ -481,7 +470,6 @@ function sincronizarProgressoNoBanco() {
         const emailNorm = String(userObj.email || '').toLowerCase().trim();
         const chaveUsuario = obterChaveProgressoUsuario();
 
-        // Salva estado isolado por e-mail
         localStorage.setItem(chaveUsuario, JSON.stringify({
             aulasConcluidas: Array.from(aulasConcluidas),
             checklists: checklistsPorAula,
@@ -538,6 +526,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('aba') === 'comentarios') {
         mudarAba('comentarios');
+        const visParam = params.get('visibilidade');
+        if (visParam === 'privado' || visParam === 'publico') {
+            selecionarVisibilidadeComentario(visParam);
+        }
         setTimeout(() => {
             document.getElementById('conteudo-comentarios')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 150);
@@ -844,33 +836,60 @@ function exibirModalParabensCurso() {
         if (s?.nome) primeiroNome = s.nome.split(' ')[0];
     } catch (_) {}
 
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const cores = isDark
+        ? {
+            cardBg: '#141414',
+            cardBorder: 'rgba(243,156,18,0.45)',
+            titulo: '#ffffff',
+            texto: '#cbd5e1',
+            destaqueTexto: '#ffffff',
+            badgeText: '#f39c12',
+            btnSecBg: '#222222',
+            btnSecBorder: '#333333',
+            btnSecText: '#e5e7eb',
+            sombra: '0 28px 70px rgba(0,0,0,0.85)'
+        }
+        : {
+            cardBg: '#ffffff',
+            cardBorder: 'rgba(243,156,18,0.55)',
+            titulo: '#0f172a',
+            texto: '#475569',
+            destaqueTexto: '#0f172a',
+            badgeText: '#d97706',
+            btnSecBg: '#f1f5f9',
+            btnSecBorder: '#cbd5e1',
+            btnSecText: '#334155',
+            sombra: '0 24px 60px rgba(15,23,42,0.22)'
+        };
+
     const overlay = document.createElement('div');
     overlay.id = 'modal-parabens-curso';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.82);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:1rem;font-family:"Montserrat",sans-serif;';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.65);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:1rem;font-family:"Montserrat",sans-serif;';
 
     overlay.innerHTML = `
-        <div style="background:#141414;border:1px solid rgba(243,156,18,0.45);border-radius:22px;max-width:480px;width:100%;padding:2rem 1.75rem;color:#f3f4f6;box-shadow:0 28px 70px rgba(0,0,0,0.85);text-align:center;display:flex;flex-direction:column;align-items:center;gap:1rem;">
-            <div style="width:74px;height:74px;border-radius:50%;background:rgba(243,156,18,0.16);border:2px solid #f39c12;color:#f39c12;display:flex;align-items:center;justify-content:center;font-size:2rem;box-shadow:0 0 30px rgba(243,156,18,0.3);">
+        <div style="background:${cores.cardBg};border:1px solid ${cores.cardBorder};border-radius:22px;max-width:480px;width:100%;padding:2rem 1.75rem;color:${cores.texto};box-shadow:${cores.sombra};text-align:center;display:flex;flex-direction:column;align-items:center;gap:1rem;">
+            <div style="width:74px;height:74px;border-radius:50%;background:rgba(243,156,18,0.16);border:2px solid #f39c12;color:#f39c12;display:flex;align-items:center;justify-content:center;font-size:2rem;box-shadow:0 0 30px rgba(243,156,18,0.25);">
                 <i class="fa-solid fa-award"></i>
             </div>
 
-            <span style="font-size:0.72rem;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#f39c12;background:rgba(243,156,18,0.12);padding:0.35rem 0.85rem;border-radius:999px;border:1px solid rgba(243,156,18,0.3);">
+            <span style="font-size:0.72rem;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:${cores.badgeText};background:rgba(243,156,18,0.14);padding:0.35rem 0.85rem;border-radius:999px;border:1px solid rgba(243,156,18,0.35);">
                 100% Concluído · 12 de 12 Aulas
             </span>
 
-            <h2 style="margin:0;font-size:1.45rem;font-weight:900;color:#ffffff;line-height:1.25;">
+            <h2 style="margin:0;font-size:1.45rem;font-weight:900;color:${cores.titulo};line-height:1.25;">
                 Parabéns, ${primeiroNome}!
             </h2>
 
-            <p style="margin:0;font-size:0.88rem;color:#cbd5e1;line-height:1.6;">
-                Você finalizou todas as aulas da formação <strong style="color:#ffffff;">Fundamentos do Desenho</strong>! Seu certificado oficial de 12 horas já está liberado e pronto para emissão.
+            <p style="margin:0;font-size:0.88rem;color:${cores.texto};line-height:1.6;">
+                Você finalizou todas as aulas da formação <strong style="color:${cores.destaqueTexto};">Fundamentos do Desenho</strong>! Seu certificado oficial de 12 horas já está liberado e pronto para emissão.
             </p>
 
             <div style="display:flex;flex-direction:column;gap:0.65rem;width:100%;margin-top:0.5rem;">
                 <a href="meu-perfil.html?imprimirCertificado=1" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;background:#f39c12;color:#111111;text-decoration:none;border-radius:12px;padding:0.85rem 1.25rem;font-size:0.88rem;font-weight:800;box-sizing:border-box;">
                     <i class="fa-solid fa-print"></i> Emitir Meu Certificado Agora
                 </a>
-                <button type="button" id="btn-fechar-parabens" style="width:100%;background:#222222;color:#e5e7eb;border:1px solid #333333;border-radius:12px;padding:0.75rem 1.25rem;font-size:0.82rem;font-weight:700;cursor:pointer;">
+                <button type="button" id="btn-fechar-parabens" style="width:100%;background:${cores.btnSecBg};color:${cores.btnSecText};border:1px solid ${cores.btnSecBorder};border-radius:12px;padding:0.75rem 1.25rem;font-size:0.82rem;font-weight:700;cursor:pointer;">
                     Continuar Revisando as Aulas
                 </button>
             </div>
@@ -1014,15 +1033,6 @@ function selecionarVisibilidadeComentario(modo) {
     renderizarComentarios();
 }
 
-function obterEmailUsuarioLogado() {
-    try {
-        const s = JSON.parse(sessionStorage.getItem('nankim_sessao'));
-        return String(s?.email || '').toLowerCase().trim();
-    } catch (_) {
-        return '';
-    }
-}
-
 function renderizarComentarios() {
     const container = document.getElementById('lista-comentarios');
     if (!container) return;
@@ -1050,7 +1060,6 @@ function renderizarComentarios() {
     const todos = comentariosPorAula[aulaAtualId] || [];
     const modoPrivado = visibilidadeComentarioAtual === 'privado';
 
-    // Separa estritamente mensagens públicas das privadas conforme a aba selecionada
     const perguntasVisiveis = todos.filter((c) => {
         if (c.oficial) return false;
         if (modoPrivado) {
@@ -1142,15 +1151,6 @@ function renderizarComentarios() {
     }).join('');
 }
 
-function obterEmailUsuarioLogado() {
-    try {
-        const s = JSON.parse(sessionStorage.getItem('nankim_sessao'));
-        return String(s?.email || '').toLowerCase().trim();
-    } catch (_) {
-        return '';
-    }
-}
-
 function iniciarEdicaoComentarioAluno(comentarioId) {
     comentarioEmEdicaoId = comentarioId;
     renderizarComentarios();
@@ -1230,7 +1230,43 @@ function adicionarComentario() {
 
 function abrirModalReportarAula() {
     const dados = obterAulaEModulo(aulaAtualId);
-    const prefixoAula = dados ? `[Sala de Aula — ${dados.aula.titulo}]: ` : '[Sala de Aula]: ';
+    const tituloAulaAtual = dados ? dados.aula.titulo : 'Aula Atual';
+    const chaveRascunho = `nankim_rascunho_reporte_${aulaAtualId}`;
+
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const cores = isDark
+        ? {
+            cardBg: '#141414',
+            cardBorder: '#2a2a2a',
+            titulo: '#ffffff',
+            texto: '#f3f4f6',
+            label: '#9ca3af',
+            campoBg: '#1e1e1e',
+            campoBorder: '#333333',
+            btnSecBg: '#262626',
+            btnSecText: '#d1d5db',
+            badgeBg: 'rgba(243,156,18,0.12)',
+            badgeBorder: 'rgba(243,156,18,0.3)'
+        }
+        : {
+            cardBg: '#ffffff',
+            cardBorder: '#e2e8f0',
+            titulo: '#0f172a',
+            texto: '#1e293b',
+            label: '#475569',
+            campoBg: '#f8fafc',
+            campoBorder: '#cbd5e1',
+            btnSecBg: '#e2e8f0',
+            btnSecText: '#334155',
+            badgeBg: 'rgba(243,156,18,0.12)',
+            badgeBorder: 'rgba(243,156,18,0.35)'
+        };
+
+    let rascunhoSalvo = { tipo: 'video', descricao: '' };
+    try {
+        const raw = sessionStorage.getItem(chaveRascunho);
+        if (raw) rascunhoSalvo = JSON.parse(raw);
+    } catch (_) {}
 
     const antigo = document.getElementById('modal-reportar');
     if (antigo) antigo.remove();
@@ -1238,37 +1274,42 @@ function abrirModalReportarAula() {
     const wrapper = document.createElement('div');
     wrapper.id = 'modal-reportar';
     wrapper.className = 'modal-overlay modal-reportar-overlay ativo';
-    wrapper.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:1rem;font-family:"Montserrat",sans-serif;';
+    wrapper.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.65);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:1rem;font-family:"Montserrat",sans-serif;';
 
     wrapper.innerHTML = `
-        <div id="modal-reportar-card" style="background:#141414;border:1px solid #2a2a2a;border-radius:18px;max-width:460px;width:100%;padding:1.65rem;color:#f3f4f6;box-shadow:0 24px 60px rgba(0,0,0,0.75);">
+        <div id="modal-reportar-card" style="background:${cores.cardBg};border:1px solid ${cores.cardBorder};border-radius:18px;max-width:460px;width:100%;padding:1.65rem;color:${cores.texto};box-shadow:0 24px 60px rgba(0,0,0,0.35);">
             
             <div id="reportar-etapa-form">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.1rem;">
-                    <h3 style="margin:0;font-size:1.05rem;font-weight:800;color:#fff;display:flex;align-items:center;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.85rem;">
+                    <h3 style="margin:0;font-size:1.05rem;font-weight:800;color:${cores.titulo};display:flex;align-items:center;gap:8px;">
                         <i class="fa-solid fa-flag" style="color:#f39c12;"></i> Reportar Erro na Aula
                     </h3>
-                    <button type="button" id="fechar-modal-reportar-sala" style="background:transparent;border:none;color:#9ca3af;font-size:1.4rem;line-height:1;cursor:pointer;">&times;</button>
+                    <button type="button" id="fechar-modal-reportar-sala" title="Fechar (mantém rascunho)" style="background:transparent;border:none;color:${cores.label};font-size:1.4rem;line-height:1;cursor:pointer;">&times;</button>
+                </div>
+
+                <div style="margin-bottom:1rem;padding:0.55rem 0.8rem;border-radius:10px;background:${cores.badgeBg};border:1px solid ${cores.badgeBorder};font-size:0.76rem;font-weight:700;color:#d97706;display:flex;align-items:center;gap:6px;">
+                    <i class="fa-solid fa-circle-play"></i>
+                    <span>Referência: ${tituloAulaAtual}</span>
                 </div>
 
                 <form id="form-reportar-sala" style="display:flex;flex-direction:column;gap:0.9rem;">
                     <div>
-                        <label style="display:block;font-size:0.72rem;font-weight:700;color:#9ca3af;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.04em;">Tipo de problema</label>
-                        <select id="tipo-erro-sala" style="width:100%;background:#1e1e1e;color:#fff;border:1px solid #333;border-radius:10px;padding:0.65rem;font-size:0.85rem;font-family:inherit;">
-                            <option value="video">Vídeo não carrega ou está sem áudio</option>
-                            <option value="material">Material de apoio ou exercício incorreto</option>
-                            <option value="interface">Problema visual ou botão na plataforma</option>
-                            <option value="outro">Outro assunto</option>
+                        <label for="tipo-erro-sala" style="display:block;font-size:0.72rem;font-weight:700;color:${cores.label};margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.04em;">Tipo de problema</label>
+                        <select id="tipo-erro-sala" style="width:100%;background:${cores.campoBg};color:${cores.texto};border:1px solid ${cores.campoBorder};border-radius:10px;padding:0.65rem;font-size:0.85rem;font-family:inherit;outline:none;">
+                            <option value="video" ${rascunhoSalvo.tipo === 'video' ? 'selected' : ''}>Vídeo não carrega ou está sem áudio</option>
+                            <option value="material" ${rascunhoSalvo.tipo === 'material' ? 'selected' : ''}>Material de apoio ou exercício incorreto</option>
+                            <option value="interface" ${rascunhoSalvo.tipo === 'interface' ? 'selected' : ''}>Problema visual ou botão na plataforma</option>
+                            <option value="outro" ${rascunhoSalvo.tipo === 'outro' ? 'selected' : ''}>Outro assunto</option>
                         </select>
                     </div>
 
                     <div>
-                        <label style="display:block;font-size:0.72rem;font-weight:700;color:#9ca3af;margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.04em;">Descrição do ocorrido</label>
-                        <textarea id="desc-erro-sala" rows="4" required style="width:100%;background:#1e1e1e;color:#fff;border:1px solid #333;border-radius:10px;padding:0.7rem;font-size:0.85rem;font-family:inherit;resize:vertical;">${prefixoAula}</textarea>
+                        <label for="desc-erro-sala" style="display:block;font-size:0.72rem;font-weight:700;color:${cores.label};margin-bottom:0.35rem;text-transform:uppercase;letter-spacing:0.04em;">Descrição do ocorrido</label>
+                        <textarea id="desc-erro-sala" rows="4" required placeholder="Descreva o problema encontrado nesta aula..." style="width:100%;background:${cores.campoBg};color:${cores.texto};border:1px solid ${cores.campoBorder};border-radius:10px;padding:0.7rem;font-size:0.85rem;font-family:inherit;resize:vertical;outline:none;box-sizing:border-box;">${rascunhoSalvo.descricao || ''}</textarea>
                     </div>
 
                     <div style="display:flex;justify-content:flex-end;gap:0.65rem;margin-top:0.25rem;">
-                        <button type="button" id="cancelar-reportar-sala" style="background:#262626;color:#d1d5db;border:none;border-radius:10px;padding:0.65rem 1.1rem;font-size:0.82rem;font-weight:700;cursor:pointer;">Cancelar</button>
+                        <button type="button" id="cancelar-reportar-sala" style="background:${cores.btnSecBg};color:${cores.btnSecText};border:none;border-radius:10px;padding:0.65rem 1.1rem;font-size:0.82rem;font-weight:700;cursor:pointer;">Cancelar</button>
                         <button type="submit" style="background:#f39c12;color:#111111;border:none;border-radius:10px;padding:0.65rem 1.3rem;font-size:0.82rem;font-weight:800;cursor:pointer;">Enviar Relato</button>
                     </div>
                 </form>
@@ -1278,11 +1319,11 @@ function abrirModalReportarAula() {
                 <div style="width:60px;height:60px;border-radius:50%;background:rgba(243,156,18,0.16);border:1px solid rgba(243,156,18,0.4);color:#f39c12;display:flex;align-items:center;justify-content:center;font-size:1.65rem;">
                     <i class="fa-solid fa-check"></i>
                 </div>
-                <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#ffffff;">Relato Enviado!</h3>
-                <p style="margin:0;font-size:0.84rem;color:#9ca3af;line-height:1.55;">
-                    Obrigado por avisar! Nossa equipe pedagógica e técnica já recebeu sua observação sobre <strong style="color:#f3f4f6;">${dados ? dados.aula.titulo : 'esta aula'}</strong>.
+                <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:${cores.titulo};">Relato Enviado!</h3>
+                <p style="margin:0;font-size:0.84rem;color:${cores.label};line-height:1.55;">
+                    Obrigado por avisar! Nossa equipe pedagógica e técnica já recebeu sua observação sobre <strong style="color:${cores.titulo};">${tituloAulaAtual}</strong>.
                 </p>
-                <span id="protocolo-reporte-badge" style="font-size:0.72rem;font-weight:700;color:#f39c12;background:rgba(243,156,18,0.1);border:1px solid rgba(243,156,18,0.25);padding:0.3rem 0.75rem;border-radius:999px;">
+                <span id="protocolo-reporte-badge" style="font-size:0.72rem;font-weight:700;color:#d97706;background:${cores.badgeBg};border:1px solid ${cores.badgeBorder};padding:0.3rem 0.75rem;border-radius:999px;">
                     Protocolo #NK-${Math.floor(1000 + Math.random() * 9000)}
                 </span>
                 <button type="button" id="concluir-reportar-sala" style="margin-top:0.4rem;width:100%;background:#f39c12;color:#111111;border:none;border-radius:10px;padding:0.7rem 1.2rem;font-size:0.85rem;font-weight:800;cursor:pointer;">
@@ -1295,27 +1336,49 @@ function abrirModalReportarAula() {
 
     document.body.appendChild(wrapper);
 
-    const fechar = () => wrapper.remove();
-    document.getElementById('fechar-modal-reportar-sala')?.addEventListener('click', fechar);
-    document.getElementById('cancelar-reportar-sala')?.addEventListener('click', fechar);
-    document.getElementById('concluir-reportar-sala')?.addEventListener('click', fechar);
+    const selectTipo = document.getElementById('tipo-erro-sala');
+    const textareaDesc = document.getElementById('desc-erro-sala');
+
+    const salvarRascunhoReporte = () => {
+        sessionStorage.setItem(chaveRascunho, JSON.stringify({
+            tipo: selectTipo?.value || 'video',
+            descricao: textareaDesc?.value || ''
+        }));
+    };
+
+    selectTipo?.addEventListener('change', salvarRascunhoReporte);
+    textareaDesc?.addEventListener('input', salvarRascunhoReporte);
+
+    const fecharMantendoRascunho = () => wrapper.remove();
+    const cancelarELimparRascunho = () => {
+        sessionStorage.removeItem(chaveRascunho);
+        wrapper.remove();
+    };
+
+    document.getElementById('fechar-modal-reportar-sala')?.addEventListener('click', fecharMantendoRascunho);
+    document.getElementById('cancelar-reportar-sala')?.addEventListener('click', cancelarELimparRascunho);
+    document.getElementById('concluir-reportar-sala')?.addEventListener('click', fecharMantendoRascunho);
     wrapper.addEventListener('click', (e) => {
-        if (e.target === wrapper) fechar();
+        if (e.target === wrapper) fecharMantendoRascunho();
     });
 
     document.getElementById('form-reportar-sala')?.addEventListener('submit', (e) => {
         e.preventDefault();
+        const textoDigitado = textareaDesc?.value.trim() || '';
+        if (!textoDigitado) return;
+
         const relatos = JSON.parse(localStorage.getItem('nankim_reportes') || '[]');
         relatos.push({
             aula: aulaAtualId,
             email: obterEmailUsuarioLogado(),
             pagina: 'Sala de Aula',
             status: 'pendente',
-            tipo: document.getElementById('tipo-erro-sala')?.value || 'video',
-            descricao: document.getElementById('desc-erro-sala')?.value || '',
+            tipo: selectTipo?.value || 'video',
+            descricao: `[${tituloAulaAtual}]: ${textoDigitado}`,
             data: new Date().toLocaleDateString('pt-BR')
         });
         localStorage.setItem('nankim_reportes', JSON.stringify(relatos));
+        sessionStorage.removeItem(chaveRascunho);
 
         const etapaForm = document.getElementById('reportar-etapa-form');
         const etapaSucesso = document.getElementById('reportar-etapa-sucesso');
